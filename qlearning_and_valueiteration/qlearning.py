@@ -102,9 +102,16 @@ def value_iteration(tolerance: float = 1e-12) -> tuple[dict[State, float], list[
     history = [values.copy()]                        # 记录每轮扫描后的快照
 
     for _ in range(1_000):                           # 最多迭代 1000 轮
-        updated = values.copy()                      # 同步更新：本轮统一读旧值
+        """
+        值迭代计算value时，计算一个value需要其它values参与，若刚更新一个value，就用这个新value值去计算其它value，这不是值迭代。
+        copy()是为了在本轮计算期间提供一个只读的、一致的旧值快照，所有value更新都根据这个旧的快照。
+        """
+        updated = values.copy()  # 同步更新：本轮统一读旧值
         for state in all_states():
             if state not in TERMINALS:               # 终止态价值保持 0，不参与更新
+                # 生成器表达式，语法形式为 expr for var in iterable，惰性迭代器，不会存储所有Q值，节省内存。
+                # 生成器表达式和列表推导式语法相同，区别是外面的[]。
+                # 值迭代就是用最大动作价值更新状态价值
                 updated[state] = max(                # 贝尔曼最优方程：取最优动作的价值
                     action_value(values, state, action)
                     for action in range(len(ACTIONS))
@@ -112,7 +119,7 @@ def value_iteration(tolerance: float = 1e-12) -> tuple[dict[State, float], list[
         delta = max(abs(updated[state] - values[state]) for state in all_states())  # 最大变化量
         values = updated
         history.append(values.copy())
-        if delta < tolerance:                        # 收敛则提前结束
+        if delta < tolerance:                # 两轮间的最大状态价值差小于某数，收敛则提前结束
             break
     else:  # for正常结束时执行，break结束不执行
         raise RuntimeError("Value iteration did not converge within 1000 sweeps")  # 兜底报错
@@ -124,25 +131,28 @@ def optimal_actions(values: dict[State, float], state: State) -> list[int]:
     """依据收敛价值表，找出使 action_value 最大（并列容忍 1e-10）的所有最优动作。"""
     if state in TERMINALS:                           # 终止态无动作
         return []
-    candidates = [action_value(values, state, action) for action in range(len(ACTIONS))]
+    candidates = [action_value(values, state, action) for action in range(len(ACTIONS))]  # 该状态下，所有动作的得分
     best = max(candidates)
     return [index for index, value in enumerate(candidates) if abs(value - best) < 1e-10]
 
 
 def linear_epsilon(episode: int, start: float = 1.0, end: float = 0.05) -> float:
     """线性衰减的探索率：前期多探索、后期多利用（1.0 -> 0.05）。"""
-    progress = min(episode / (EPISODES - 1), 1.0)    # 训练进度比例（截断到 1）
+    progress = min(episode / (EPISODES - 1), 1.0)    # 训练进度比例（截断到 1），训练轮数占总轮数百分比
     return start + progress * (end - start)
 
 
+# callable(object)参数是对象，返回布尔值。如果该对象是可调用的，返回True。可调用的对象包括函数、方法、类实例（如果实现了__call__方法）等。
+# 类型提示，Callable[[ArgType1, ArgType2], ReturnType]表示一个接受ArgType1和ArgType2作为参数，并返回ReturnType的可调用对象。
 def constant_epsilon(value: float) -> Callable[[int], float]:
-    """固定探索率：返回一个忽略 episode、恒等于 value 的调度函数。"""
+    """固定探索率：返回一个忽略 episode、恒等于 value 的调度函数。（这个value和价值不一样）"""
+    # lambda 参数列表: 表达式。返回的是一个函数。
     return lambda _episode: value
 
 
-@dataclass
-class TrainingRun:
-    """一次完整训练（某种子、某 ε 调度）的结果容器。"""
+@dataclass  # dataclass注解会自动为该类生成__init__、__repr__、__eq__等方法
+class TrainingRun:  # 总共有3 * 30个TrainingRun
+    """一次完整训练（某 ε 调度的某种子seed）的结果容器。"""
     rewards: list[float]              # 每局累计奖励
     steps: list[int]                  # 每局实际步数
     q_values: list[list[list[float]]] # 训练后的 Q 表（行×列×动作）
@@ -150,6 +160,7 @@ class TrainingRun:
 
 def zero_q_table() -> list[list[list[float]]]:
     """构造全 0 的 Q 表：4×4 网格，每个状态存 4 个动作的 Q 值。"""
+    # 3重列表
     return [
         [[0.0 for _ in ACTIONS] for _ in range(GRID_SIZE)]
         for _ in range(GRID_SIZE)
@@ -160,12 +171,21 @@ def best_action_indices(q_values: list[list[list[float]]], state: State) -> list
     """在给定 Q 表中，返回某状态取值最大（并列全列）的动作索引列表。"""
     row = q_values[state[0]][state[1]]
     best = max(row)
-    return [index for index, value in enumerate(row) if abs(value - best) < 1e-12]
+    # enumerate()将可迭代对象组合成(index, value)的序列，返回一个可迭代的enumerate对象，使你在循环中无需手动维护计数器。
+    # 这里的if是过滤器（filter），丢弃false的元素，不能加else。if放在for前面时，才是三元表达式，才能加else。
+    # 因为是float，所以不能用==，差值小于一个很小的数就行。
+    return [index for index, value in enumerate(row) if abs(value - best) < 1e-12]  # 最优动作可能有几个，放入列表
 
 
+# 3 * 30 * 500局游戏
+# 一个随机数种子的训练（500）
 def train_q_learning(seed: int, epsilon_schedule: Callable[[int], float]) -> TrainingRun:
     """在一个固定随机种子下训练 Q-Learning，返回该次训练结果。"""
+
+    # random模块提供的所有顶层函数，都是一个内部隐藏的Random对象的函数，如random.seed(42)，这个隐藏的Random是全局共享的。
+    # 为了不相互干扰，可以新建局部的Random对象。
     rng = random.Random(seed)          # 独立随机源：保证同一 seed 结果可复现
+    # Q-Learning根本不维护状态价值v
     q_values = zero_q_table()          # Q 表全 0 初始化
     rewards: list[float] = []          # 收集每局奖励
     steps_per_episode: list[int] = []  # 收集每局步数
@@ -173,22 +193,22 @@ def train_q_learning(seed: int, epsilon_schedule: Callable[[int], float]) -> Tra
     for episode in range(EPISODES):    # 逐局训练
         state = START                  # 每局从起点重新开始
         episode_reward = 0.0           # 累计本局奖励
-        epsilon = epsilon_schedule(episode)  # 取本局探索率
+        epsilon = epsilon_schedule(episode)  # 取本局探索率，每一局的epsilon可能不一样
 
         for step in range(1, MAX_STEPS + 1):
             # ε-greedy 选动作：以 ε 概率随机探索，否则贪心选当前最优动作（并列随机挑一个）
             if rng.random() < epsilon:
-                action = rng.randrange(len(ACTIONS))
+                action = rng.randrange(len(ACTIONS))  # [0, len(ACTIONS))的随机整数
             else:
                 action = rng.choice(best_action_indices(q_values, state))
 
             next_state, reward, done = transition(state, action)
             # off-policy：用下一状态的 max Q 作为目标，与实际所选动作无关
-            next_best = 0.0 if done else max(q_values[next_state[0]][next_state[1]])
-            old_value = q_values[state[0]][state[1]][action]
+            next_best = 0.0 if done else max(q_values[next_state[0]][next_state[1]])  # max(Q(s', a'))
+            old_value = q_values[state[0]][state[1]][action]  # action value
             td_target = reward + GAMMA * next_best               # TD 目标 = r + γ·maxQ(s')
             # Q-Learning 核心更新：Q(s,a) <- Q(s,a) + α[目标 − 旧值]
-            q_values[state[0]][state[1]][action] += ALPHA * (td_target - old_value)
+            q_values[state[0]][state[1]][action] += ALPHA * (td_target - old_value)  # Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') - Q(s,a)]
 
             episode_reward += reward   # 累计即时奖励
             state = next_state         # 状态推进
@@ -220,12 +240,15 @@ def greedy_evaluation(q_values: list[list[list[float]]]) -> dict[str, float]:
                 "reward": total_reward,                    # 累计奖励
                 "path": path,                              # 实际路径
             }
+    # return的类型是dict[str, float | list[State]]，赋值给dict[str, float]类型，但是python不会强制检查
     return {"success": 0.0, "steps": float(MAX_STEPS), "reward": total_reward, "path": path}  # 步数耗尽仍未成功
 
 
 def aggregate_runs(runs: list[TrainingRun]) -> dict[str, list[float]]:
     """跨种子聚合：逐局对奖励求均值与总体标准差，对步数求均值。"""
+    # 30个seed，每个seed都有500局，对所有seed的同一局次，求平均，结果是500长的列表，每个元素是30个数的平均
     reward_mean = [fmean(run.rewards[i] for run in runs) for i in range(EPISODES)]
+    # 总体标准差和样本标准差的区别？贝塞尔校正
     reward_std = [pstdev(run.rewards[i] for run in runs) for i in range(EPISODES)]
     step_mean = [fmean(run.steps[i] for run in runs) for i in range(EPISODES)]
     return {"reward_mean": reward_mean, "reward_std": reward_std, "step_mean": step_mean}
@@ -233,6 +256,7 @@ def aggregate_runs(runs: list[TrainingRun]) -> dict[str, list[float]]:
 
 def moving_average(values: list[float], window: int = 20) -> list[float]:
     """窗口滑动平均：画曲线时削弱随机毛刺、突出整体趋势。"""
+    # 该点的值是该点前20个数的平均值
     result = []
     for index in range(len(values)):
         left = max(0, index - window + 1)              # 窗口左边界（开头不足时收缩）
@@ -240,9 +264,10 @@ def moving_average(values: list[float], window: int = 20) -> list[float]:
     return result
 
 
+# 一种epsilon的所有实验
 def run_schedule(name: str, schedule: Callable[[int], float]) -> dict[str, object]:
     """在某 ε 调度下跑完全部 N_SEEDS 个种子，聚合学习曲线并汇总评估指标。"""
-    runs = [train_q_learning(seed, schedule) for seed in range(N_SEEDS)]  # 30 次独立训练
+    runs = [train_q_learning(seed, schedule) for seed in range(N_SEEDS)]  # 30 次独立训练，随机数种子就是0-29
     aggregate = aggregate_runs(runs)                                       # 逐局均值/方差
     evaluations = [greedy_evaluation(run.q_values) for run in runs]        # 每个模型贪心评估
     return {
@@ -250,6 +275,7 @@ def run_schedule(name: str, schedule: Callable[[int], float]) -> dict[str, objec
         "runs": runs,
         "aggregate": aggregate,
         "last_100_reward": fmean(                 # 全部种子最后 100 局的平均奖励（收敛水平）
+            # 前面的for是外层循环
             reward for run in runs for reward in run.rewards[-100:]
         ),
         "success_rate": fmean(result["success"] for result in evaluations),  # 贪心成功率
@@ -460,11 +486,16 @@ def main() -> None:
     values, history = value_iteration()              # 价值迭代求“标准答案”
     assert abs(values[START] - 0.728537125) < 1e-9   # 自检：起点最优价值应为理论真值
     assert len(history) - 1 == 7                     # 自检：恰好 7 轮扫描收敛
+
+    # linear_epsilon直接传入自己，因为它自己就是Callable[[int], float]类型；constant_epsilon需要运行，返回一个Callable[[int], float]类型的函数。
     schedules = [                                    # 三种 ε 探索调度并列对比
         ("ε: 1.00 → 0.05", linear_epsilon),
         ("固定 ε = 0.05", constant_epsilon(0.05)),
         ("固定 ε = 0.30", constant_epsilon(0.30)),
     ]
+
+    # 3种epsilon，1种epsilon对应30个随机数，1个随机数对应500局。
+    # schedule_results是真正的所有结果
     schedule_results = [run_schedule(name, schedule) for name, schedule in schedules]  # 列表推导式
     assert all(result["success_rate"] == 1.0 for result in schedule_results)      # 自检：三种探索率都能学到最优策略
     assert all(result["evaluation_steps"] == 6.0 for result in schedule_results)   # 自检：贪心最短路径均为 6 步
@@ -473,7 +504,7 @@ def main() -> None:
     render_value_svg(history, values, args.output_dir / "gridworld-value-iteration.svg")
     render_learning_svg(schedule_results, args.output_dir / "gridworld-q-learning.svg")
 
-    baseline = schedule_results[0]                   # 以线性衰减调度作为学习曲线 CSV 的基准
+    baseline = schedule_results[0]                   # 以线性衰减调度作为学习曲线 CSV 的基准（就是第一种epsilon：linear_epsilon）
     with (args.output_dir / "learning_curves.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["episode", "reward_mean", "reward_std", "steps_mean"])  # 表头
