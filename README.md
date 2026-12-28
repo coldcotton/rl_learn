@@ -8,5 +8,6 @@
 4. 策略梯度方法
 5. Actor-Critic方法
 # 3. 学习资源
-1. gym文档：https://gymnasium.org.cn/
-2. swanlab文档：https://docs.swanlab.cn/guide_cloud/general/what-is-swanlab.html
+1. hands-on-modern-rl：https://github.com/walkinglabs/hands-on-modern-rl
+2. gym文档：https://gymnasium.org.cn/
+3. swanlab文档：https://docs.swanlab.cn/guide_cloud/general/what-is-swanlab.html
