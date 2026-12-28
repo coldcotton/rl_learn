@@ -22,11 +22,13 @@ from pathlib import Path  # 跨平台的「文件路径」面向对象封装，�
 from typing import Any    # 提供类型注解用的特殊标记 Any（任意类型），配合注解可读性
 
 # 第三方库导入：强化学习训练栈
-import gymnasium as gym   # Gymnasium：RL 标准环境接口库（gym 的官方后继）
+import gymnasium as gym   # Gymnasium：RL 标准环境接口库
 import numpy as np        # 数值计算库，用于求均值/标准差、构造数组
 from stable_baselines3 import DQN  # SB3：主流 RL 算法库，这里取 DQN 算法实现
 # SB3 的回调系统：BaseCallback 是所有自定义回调的基类；CallbackList 把多个回调打包；
 # CheckpointCallback 定期保存模型；EvalCallback 定期在独立环境上评估智能体。
+# 回调：回头再调用。
+# 先建好函数，由sb3框架（hook钩子）决定多久调用。
 from stable_baselines3.common.callbacks import (
     BaseCallback,
     CallbackList,
@@ -433,8 +435,5 @@ def main() -> None:
     eval_env.close()
 
 
-# 语法（10）：__name__ 是每个模块的内置变量。直接运行本文件时 __name__ == "__main__" 为真，
-# 于是执行 main()；而当它被其它文件 import 时 __name__ 是模块名、不会自动跑训练。
-# 这是 Python 区分「作为脚本运行」与「作为库导入」的标准入口守卫写法。
 if __name__ == "__main__":
     main()
