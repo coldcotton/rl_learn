@@ -211,7 +211,7 @@ def train_q_learning(seed: int, epsilon_schedule: Callable[[int], float]) -> Tra
             q_values[state[0]][state[1]][action] += ALPHA * (td_target - old_value)  # Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') - Q(s,a)]
 
             episode_reward += reward   # 累计即时奖励
-            state = next_state         # 状态推进
+            state = next_state         # 状态推进，这里才是实际执行，transition和action_value都不是实际执行
             if done:                   # 到达终止态即结束本局
                 break
 
